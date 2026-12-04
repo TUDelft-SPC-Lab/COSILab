@@ -560,7 +560,7 @@ The recalibration replaces this with one bundle adjustment per session over ever
 | session | fixed (world origin) | solved |
 |---|---|---|
 | 1 | cam06 | cams 07–10, 12–15 |
-| 2 | cam01 | cams 02–04, 12–15 (cam05 is never used: its time sync is bad) |
+| 2 | cam01 | cams 02–04, 12–15 (cam05 added afterwards, see [Camera 05](#camera-05-session-2-time-offset-and-extrinsics)) |
 
 Pipeline:
 
@@ -642,6 +642,23 @@ Held-out results: median (p90) mean corner error in px, on boards left out of th
 The session 2 cams 12/14 move about 5° with cam04: they had been calibrated relative to cam04. With the new poses the session 2 layout is regular:
 - cams 01–04 lie on one line within 1 cm, about 1 m apart.
 - Three side cameras sit on a rectangle aligned with that line.
+
+### Camera 05 (Session 2): Time Offset and Extrinsics
+
+cam05's MP4 timecode tag is **654 world ticks (10.9 s) behind** the other session 2 cameras, so everything cut by its tag (the 4TU timestamp CSVs, its `calib_frames/`, the `world_time` of its keypoints) was 10.9 s off. The scripts below are in `camera_calibration/side_calib/`; outputs go to `side_calib_work/`.
+
+1. **Offset** (two independent measurements, numbers only):
+   - `audio_offset.py --session 2 --test 5 --ref 1 3 4 --at 14:47:30 15:00:00 15:20:00 15:40:00`: cross-correlation of the room audio at the same world time. 645–654 ticks against cams 01/03/04, constant over the session. Control pairs of the other cameras agree within 3 ticks.
+   - `cam05_frames.py --lo 600 --hi 720 --step 2` + `detect_multi.py 2 --cams 5 --subdir s2cam05`, then `cam05_shift.py`: cam05 boards on a fine grid of its own ticks, matched to the board poses of the joint fit for every shift. Sharp best fit at 654 ticks (2.0 px median, 70 inliers). Wrong shifts give ~10 px and ~8 inliers.
+2. **Timestamps:** `timestamps.py 2 --cams 5 --shift 5:654` writes cam05's CSVs with the world columns 654 ticks later; `original_timecode` stays the tag. Without `--shift` it reproduces the old 4TU CSVs row for row.
+3. **Extrinsics:** `cam05_calib.py` solves cam05 only, with every other camera and every board pose fixed at the delivered session 2 fit (`s2joint`), so no delivered extrinsic changes.
+   - Boards of the joint fit plus boards cam05 shares with one other camera (posed from both views).
+   - Held-out (5-fold) 2.1 px median, 6.0 px p90. cam05 lands on the line of cams 01–04 within 1 cm, 1.02 m past cam04.
+   - `joint.py 2 --cam05 654 --ref s2joint --out s2joint_cam05` refits everything with cam05 free. It moves no camera by more than 4 mm / 0.06°, below the fold-to-fold spread (1–5 cm), so it was not adopted.
+4. **Old calibration frames:** `fix_calib_frames.py --check-old --out DIR` re-extracts cam05's 332 `calib_frames/` PNGs: every 30th raw frame from `GH010651.MP4` frame 23978, within 1 tick of the other cameras' frames with the same number. `--check-old` first reproduces the existing PNGs bit for bit from the old start frame. Boards in the new frames line up with the other cameras' boards (2.2 px median); in the old frames none did.
+5. **Keypoint world time:** `baselines/conversation_group/ViTPose/demo/add_world_time.py` with `--timestamps_root` pointing at the corrected CSVs regenerates `cam05_world_time.csv` and the `world_time` column of the cam05 ViTPose dataframes (+10.9 s; nothing else changes). The session video `cam05.mp4` and its frame numbers are unchanged.
+
+Delivered (2026-12-04): the corrected cam05 timestamp CSVs (replacing the old ones), `idiap_params/mingling_2_top/camera_05/extrinsic.json`, the cam05 world-time files under `processed/keypoints/vitpose_dataframe/` and the regenerated `croissant_metadata.json` in the 4TU upload; the re-extracted cam05 `calib_frames/` on neon. The raw cam05 videos keep their original tag.
 
 ## 7. Submit on the Cluster
 
