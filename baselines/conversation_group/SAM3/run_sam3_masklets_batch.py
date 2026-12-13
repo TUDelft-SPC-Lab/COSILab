@@ -405,6 +405,11 @@ def main():
         default=0.5,
         help="Scale factor applied to annotation [x,y,w,h] before converting to relative coordinates",
     )
+    parser.add_argument("--backfill", action="store_true",
+                        help="afterwards, track people prompted at segment k+1 but not at k backward through k "
+                             "(utils/backfill.py); the forward-only results are kept as *_forward.*")
+    parser.add_argument("--backfill-agree", type=int, default=0,
+                        help="segments with the backfill agreement check (people in both k and k+1)")
     args = parser.parse_args()
 
     # Resolve config
@@ -528,6 +533,31 @@ def main():
         width=width,
         height=height,
     )
+
+    if args.backfill:
+        run_backfill(predictor, output_dir, segment_paths, width, height, args.offload_to_cpu, args.backfill_agree)
+
+
+def run_backfill(predictor, output_dir: str, segment_paths: List[str], width: int, height: int,
+                 offload_to_cpu: bool, agree: int) -> None:
+    """Backward gap-fill of this run's masks (utils/backfill.py), in place; forward-only files kept as *_forward.*."""
+    import shutil
+    from utils.backfill import BackfillConfig, SegmentSource, backfill_sequence
+
+    by_key = {_segment_key_from_path(p): p for p in segment_paths}
+    tmp_out = os.path.join(output_dir, "_backfill_tmp")
+    rep = backfill_sequence(
+        predictor, output_dir, tmp_out, lambda key: SegmentSource(by_key[key]),
+        cfg=BackfillConfig(offload_to_cpu=offload_to_cpu), size=(width, height), agree_sample=agree)
+    for name in ("masks.zip", "id_mapping.json", "mask_bbox.json", "masklets_meta.json"):
+        src = os.path.join(output_dir, name)
+        if os.path.exists(src):
+            stem, ext = os.path.splitext(name)
+            os.replace(src, os.path.join(output_dir, f"{stem}_forward{ext}"))
+    for name in os.listdir(tmp_out):
+        os.replace(os.path.join(tmp_out, name), os.path.join(output_dir, name))
+    shutil.rmtree(tmp_out, ignore_errors=True)
+    print(f"[INFO] Backfill: {rep['people_filled']} people filled, {rep['frames_changed']} frames changed")
 
 
 if __name__ == "__main__":
